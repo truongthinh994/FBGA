@@ -1,0 +1,85 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity data_memory is
+    port(
+        clk  : in  std_logic;
+        WE   : in  std_logic;                   -- Write enable t? CPU
+        A    : in  std_logic_vector(31 downto 0); -- ??a ch? (byte)
+        WD   : in  std_logic_vector(31 downto 0); -- D? li?u ghi t? CPU
+        RD   : out std_logic_vector(31 downto 0); -- D? li?u ??c cho CPU
+        
+        -- I/O ??c bi?t cho Simulink
+        WD1  : in  std_logic_vector(31 downto 0); -- Feedback t? Simulink
+        RD1  : out std_logic_vector(31 downto 0)  -- Output PID sang Simulink
+    );
+end data_memory;
+
+architecture rtl of data_memory is
+    type ram_array is array (0 to 255) of std_logic_vector(31 downto 0);
+    
+    impure function init_ram return ram_array is
+        variable ram_data : ram_array := (others => (others => '0'));
+    begin
+        ram_data(0) := (others => '0');    -- Feedback = 0.3 00004CCD
+        ram_data(1) := (others => '0'); -- Output PID
+        ram_data(2) := x"00008000";     -- Setpoint = 0.5
+        ram_data(3) := x"00078F5C";     -- Kp = 7.56
+        ram_data(4) := x"00000009";     -- Ki = 5.24
+        ram_data(5) := x"00000000";     -- Kd = 0.1
+        return ram_data;
+    end function;
+    
+    signal ram : ram_array := init_ram;
+    
+begin
+    -- =============================================================
+    -- 1. GHI D? LI?U (??ng b? - Theo gi?i pháp c?a b?n)
+    -- =============================================================
+    process(clk)
+        variable v_addr_word : integer;
+    begin
+        if rising_edge(clk) then
+            -- Ghi t? Simulink (B?o v? tín hi?u l?i)
+            if not is_X(WD1) then
+                ram(0) <= WD1;
+            end if;
+
+            -- Ghi t? CPU (Ki?m tra WE, tín hi?u l?i, Range và Alignment)
+            if (WE = '1') and (not is_X(A)) and (not is_X(WD)) then
+                if (unsigned(A) <= 1023) and (A(1 downto 0) = "00") then
+                    v_addr_word := to_integer(unsigned(A(9 downto 2)));
+                    -- B?o v? WORD0 không b? CPU ghi ?è
+                    if v_addr_word /= 0 then
+                        ram(v_addr_word) <= WD;
+                    end if;
+                end if;
+            end if;
+        end if;
+    end process;
+
+    -- =============================================================
+    -- 2. ??C D? LI?U (T? h?p - Theo gi?i pháp c?a b?n)
+    -- =============================================================
+    process(A, ram, WE)
+        variable v_addr_word : integer;
+    begin
+        -- M?c ??nh RD = 0
+        RD <= (others => '0');
+        
+        -- Ch? th?c hi?n ??c khi WE = 0 và ??a ch? h?p l?
+        if (WE = '0') and (not is_X(A)) then
+            if (unsigned(A) <= 1023) and (A(1 downto 0) = "00") then
+                v_addr_word := to_integer(unsigned(A(9 downto 2)));
+                RD <= ram(v_addr_word);
+            end if;
+        end if;
+    end process;
+
+    -- =============================================================
+    -- 3. XU?T D? LI?U CHO SIMULINK (RD1)
+    -- =============================================================
+    RD1 <= ram(1);
+
+end rtl;

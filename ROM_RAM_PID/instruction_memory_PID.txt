@@ -1,0 +1,120 @@
+
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity instruction_memory is
+    port(
+        A  : in  std_logic_vector(31 downto 0);  -- byte address
+        RD : out std_logic_vector(31 downto 0)   -- instruction
+    );
+end instruction_memory;
+
+architecture rtl of instruction_memory is 
+
+    type rom_array is array (0 to 255) of std_logic_vector(31 downto 0);
+
+constant rom : rom_array := (
+
+-- =============================================================================
+-- INIT (??c tham s? PID t? RAM - ch?y 1 l?n)
+-- =============================================================================
+0  => x"00802083", -- LW x1, 8(x0)   : x1 = setpoint   (RAM[2])
+1  => x"00C02383", -- LW x7, 12(x0)  : x7 = Kp         (RAM[3])
+2  => x"01002403", -- LW x8, 16(x0)  : x8 = Ki         (RAM[4])
+3  => x"01402483", -- LW x9, 20(x0)  : x9 = Kd         (RAM[5])
+
+-- =============================================================================
+-- LOOP START (addr = 4)
+-- =============================================================================
+
+4  => x"00002103", -- LW x2, 0(x0)   : x2 = feedback   (RAM[0])
+
+-- error = setpoint - feedback
+5  => x"402081B3", -- SUB x3, x1, x2
+
+-- integral += error
+6  => x"003282B3", -- ADD x5, x5, x3
+
+-- derivative = error - prev_error
+7  => x"40418333", -- SUB x6, x3, x4
+
+-- prev_error = error
+8  => x"00018233", -- ADD x4, x3, x0
+
+-- =============================================================================
+-- P = Kp * error
+-- =============================================================================
+9  => x"0033A533", -- MUL x10, x7, x3
+
+-- =============================================================================
+-- I = Ki * integral
+-- =============================================================================
+10 => x"005425B3", -- MUL x11, x8, x5
+
+-- =============================================================================
+-- D = Kd * derivative
+-- =============================================================================
+11 => x"0064A633", -- MUL x12, x9, x6
+
+-- =============================================================================
+-- output = P + I + D
+-- =============================================================================
+12 => x"00B50533", -- ADD x10, x10, x11   : P + I
+13 => x"00C506B3", -- ADD x13, x10, x12   : P + I + D
+
+-- =============================================================================
+-- OUTPUT
+-- =============================================================================
+14 => x"00D02223", -- SW x13, 4(x0)       : RAM[1] = PID output
+
+-- =============================================================================
+-- LOOP BACK
+-- PC = 15 ? target = 4
+-- offset = (4 - 15) * 4 = -44
+-- =============================================================================
+15 => x"FCE00AE3", -- BEQ x0, x0, -44
+
+-- =============================================================================
+-- NOP
+-- =============================================================================
+others => x"00000013"
+
+);
+
+begin
+
+process(A)
+    variable addr : integer range 0 to 255;
+begin
+    -- Default
+    RD <= (others => '0');
+
+    -- Ch? x? lý khi A h?p l?
+    if not is_x(A) then
+
+        -- Alignment check
+        if A(1 downto 0) /= "00" then
+            assert false
+            report "FATAL: Misaligned instruction address = " &
+                   integer'image(to_integer(unsigned(A)))
+            severity failure;
+        end if;
+
+        -- Range check
+        if unsigned(A(31 downto 10)) /= 0 then
+            report "WARNING: PC out of ROM range = " &
+                   integer'image(to_integer(unsigned(A)))
+            severity warning;
+        end if;
+
+        -- Address
+        addr := to_integer(unsigned(A(9 downto 2)));
+
+        -- Read ROM
+        RD <= rom(addr);
+
+    end if;
+end process;
+
+end rtl;
